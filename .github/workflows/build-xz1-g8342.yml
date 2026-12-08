@@ -201,6 +201,48 @@ jobs:
       - name: Clone kernel and set up SukiSU Nova
         uses: ./.github/workflows/build-ready
 
+      # Linux 4.19 does not provide include/linux/static_call.h.
+      # SukiSU Nova's common header currently includes it unconditionally;
+      # guard it for kernels that actually have the static-call API.
+      - name: Fix SukiSU Nova static_call header for Linux 4.19
+        shell: bash
+        working-directory: device_kernel
+        run: |
+          set -euo pipefail
+          HEADER="drivers/kernelsu/kernel_includes.h"
+          if [[ ! -f "$HEADER" ]]; then
+            echo "::error::SukiSU header not found: $HEADER"
+            ls -la drivers/kernelsu || true
+            exit 1
+          fi
+
+          python3 - "$HEADER" <<'PYFIX'
+          from pathlib import Path
+          import sys
+
+          path = Path(sys.argv[1])
+          text = path.read_text()
+          old = "#include <linux/static_call.h>"
+          new = (
+              "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)\n"
+              "#include <linux/static_call.h>\n"
+              "#endif"
+          )
+
+          if new in text:
+              print("static_call compatibility guard already present")
+          elif text.count(old) == 1:
+              if "#include <linux/version.h>" not in text:
+                  raise SystemExit("linux/version.h not included; refusing unsafe edit")
+              text = text.replace(old, new, 1)
+              path.write_text(text)
+              print("Added Linux >= 5.10 guard around static_call.h")
+          else:
+              raise SystemExit("Expected exactly one static_call.h include; refusing to edit")
+          PYFIX
+
+          grep -n -B2 -A3 'static_call.h' "$HEADER"
+
       - name: Apply SUSFS kernel patch
         uses: ./.github/workflows/patch-susfs
 
