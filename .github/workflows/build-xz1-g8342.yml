@@ -118,7 +118,7 @@ jobs:
 
     steps:
       - name: Checkout NonGKI build framework
-        uses: actions/checkout@v6
+        uses: actions/checkout@v4
 
       - name: Validate inputs and XZ1 defconfig
         shell: bash
@@ -157,13 +157,30 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ACTION_FILE='.github/workflows/patch-susfs/action.yml'
-          # The forked helper labels its diagnostic as v2.2.00 although the
-          # included 4.19 patch is v2.4.0. Correct the log label.
-          sed -i 's/SUSFS_VERSION="2.2.00"/SUSFS_VERSION="2.4.0"/' "$ACTION_FILE"
-          # The helper appends a bare (value-less) Kconfig symbol; this symbol
-          # is not present in the included v2.4.0 4.19 patch. Do not append it.
-          sed -i '/echo "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER" >>/d' "$ACTION_FILE"
+          python3 - <<'PYFIX'
+          from pathlib import Path
+
+          path = Path('.github/workflows/patch-susfs/action.yml')
+          text = path.read_text()
+
+          old_version = 'SUSFS_VERSION="2.2.00"'
+          if old_version in text:
+              text = text.replace(old_version, 'SUSFS_VERSION="2.4.0"', 1)
+
+          # The v2.4.0 4.19 patch does not define PRIORITY_UID_FILTER.
+          invalid_config = '          echo "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER" >> ./arch/${{ env.KERNEL_ARCH }}/configs/${{ env.DEFCONFIG_NAME }}\n'
+          text = text.replace(invalid_config, '')
+
+          # Fix the helper's OR condition: it must fail only when .rej files exist.
+          old_condition = '            elif [[ "${{ env.SKIP_PATCH }}" != "true" ]] || [ -z "${{ env.SUSFS_PATCH_FIXED }}" ]; then'
+          new_condition = '            elif [[ ${#REJ_FILES[@]} -gt 0 ]]; then'
+          if old_condition not in text:
+              raise SystemExit('Expected SUSFS reject-check condition was not found; refusing to modify action.yml')
+          text = text.replace(old_condition, new_condition, 1)
+
+          path.write_text(text)
+          print('Updated SUSFS v2.4.0 helper compatibility checks.')
+          PYFIX
 
       - name: Prepare build environment
         uses: ./.github/workflows/build-env
@@ -201,8 +218,17 @@ jobs:
         run: |
           set -euo pipefail
           test -n "${PACK_NAME:-}"
-          test -s "${PACK_NAME}"
-          cp -- "${PACK_NAME}" boot.img
+          if [[ "${PACK_NAME}" == *.img ]]; then
+            test -s "${PACK_NAME}"
+            cp -- "${PACK_NAME}" boot.img
+          elif [[ "${PACK_NAME}" == *.zip ]]; then
+            # When the packer also includes DTBO, it creates boot.img separately
+            # and places boot.img + dtbo.img inside the ZIP. Keep the standalone image.
+            test -s "$GITHUB_WORKSPACE/boot.img"
+          else
+            echo "::error::Unexpected pack output: ${PACK_NAME}"
+            exit 1
+          fi
           rm -rf /tmp/xz1-boot-verify
           mkdir -p /tmp/xz1-boot-verify
           python3 mkboottools/unpack_bootimg.py --boot_img=boot.img --out=/tmp/xz1-boot-verify
@@ -210,10 +236,9 @@ jobs:
           echo 'PACK_NAME=boot.img' >> "$GITHUB_ENV"
 
       - name: Upload boot.img artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: xz1-g8342-boot-img
           path: boot.img
-          archive: false
           if-no-files-found: error
           retention-days: 7
