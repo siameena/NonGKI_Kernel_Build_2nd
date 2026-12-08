@@ -1,0 +1,218 @@
+name: Build Sony Xperia XZ1 G8342 - LineageOS 24.0
+
+on:
+  workflow_dispatch:
+    inputs:
+      defconfig:
+        description: 'Exact filename under arch/arm64/configs, relative to that directory. Read TARGET_KERNEL_CONFIG in the ROM device tree; do not guess.'
+        required: true
+        type: string
+      boot_source:
+        description: 'Direct HTTPS download URL of the clean boot.img matching the LineageOS 24.0 build you will flash.'
+        required: true
+        type: string
+      extra_config_files:
+        description: 'Optional comma-separated config fragments from arch/arm64/configs, if the ROM BoardConfig specifies TARGET_KERNEL_CONFIG_EXT.'
+        required: false
+        default: ''
+        type: string
+      enable_susfs:
+        description: 'Enable the builder repository SUSFS 4.19 patch (v2.4.0) and inline hooks.'
+        required: true
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+
+permissions:
+  contents: read
+
+jobs:
+  build-kernel:
+    name: XZ1 G8342 / MSM8998 / Linux 4.19.325
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+
+    env:
+      CCACHE_COMPILERCHECK: '%compiler% -dumpmachine; %compiler% -dumpversion'
+      CCACHE_NOHASHDIR: 'true'
+      CCACHE_HARDLINK: 'true'
+
+      # Device
+      DEVICE_NAME: 'sony_xperia_xz1_g8342'
+      DEVICE_CODENAME: 'poplar_dsds'
+      ROM_TEXT: 'lineage-24.0-android17'
+
+      # Kernel source: your fork and the LineageOS 24.0 branch
+      KERNEL_SOURCE: 'https://github.com/siameena/android_kernel_sony_msm8998.git'
+      KERNEL_BRANCH: 'lineage-24.0'
+
+      # ARM64 toolchain settings. This mirrors the 4.19 Clang build profile
+      # used by the NonGKI builder's existing 4.19 example.
+      CUSTOM_CMDS: 'CLANG_TRIPLE=aarch64-linux-gnu-'
+      EXTRA_CMDS: 'LLVM=1 LLVM_IAS=1'
+      CLANG_SOURCE: 'https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-Linux-X64.tar.xz'
+      CLANG_BRANCH: ''
+      GCC_GNU: 'false'
+      GCC_64_SOURCE: 'https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/aarch64/aarch64-linux-android-4.9.git'
+      GCC_64_BRANCH: 'android12L-release'
+      GCC_32_SOURCE: 'https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-linux-androideabi-4.9.git'
+      GCC_32_BRANCH: 'android12L-release'
+
+      # Defconfig and base boot image supplied when starting the workflow
+      DEFCONFIG_NAME: ${{ inputs.defconfig }}
+      DEFCONFIG_SOURCE: ''
+      DEFCONFIG_ORIGIN_IMAGE: ''
+      DEFCONFIG_FROM_BOOT: 'false'
+      BOOT_SOURCE: ${{ inputs.boot_source }}
+      EXTRA_CONFIG_FILES: ${{ inputs.extra_config_files }}
+
+      # SukiSU Nova: the builder's sukisu option installs the upstream
+      # SukiSU-Nova setup script and its builtin branch.
+      KERNELSU_SOURCE: ''
+      KERNELSU_BRANCH: ''
+      KERNELSU_AUTO_GET: 'true'
+      KERNELSU_AUTO_FORK: 'sukisu'
+      KERNELSU_METHOD: 'shell'
+
+      # SUSFS 4.19 patch from this NonGKI_Kernel_Build_2nd fork.
+      # Its susfs_patch_to_4.19.patch currently defines SUSFS v2.4.0.
+      SUSFS_ENABLE: ${{ inputs.enable_susfs }}
+      SUSFS_FIXED: 'false'
+      PATCHES_SOURCE: ''
+      PATCHES_BRANCH: ''
+      SUSFS_FOLDER_FIXED: ''
+      SUSFS_PATCH_FIXED: ''
+      HOOK_METHOD: 'syscall'
+
+      # Build and packaging
+      PYTHON_VERSION: '3'
+      PACK_METHOD: 'MKBOOTIMG'
+      PACK_KMODULES: 'false'
+      NEED_DTBO: 'false'
+      NEED_SAFE_DTBO: 'false'
+      GENERATE_DTB: 'false'
+      GENERATE_CHIP: 'qcom'
+      BUILD_OTHER_CONFIG: ${{ inputs.extra_config_files != '' }}
+      MERGE_CONFIG_FILES: ${{ inputs.extra_config_files }}
+      PREFER_THINLTO: 'false'
+      FREE_MORE_SPACE: 'false'
+
+      # Fail on SUSFS patch rejects instead of silently building a partial port.
+      BUILD_DEBUGGER: 'true'
+      SKIP_PATCH: 'false'
+
+      # Optional builder features kept disabled for a clean first build.
+      KPM_ENABLE: 'false'
+      KPM_INLINE: 'false'
+      KPM_KPATCH_NEXT: 'false'
+      REKERNEL_ENABLE: 'false'
+      DROIDSPACES_ENABLE: 'false'
+      NOMOUNT_ENABLE: 'false'
+      FGETPRIORITY_ENABLE: 'false'
+      VPNHIDE_ENABLE: 'false'
+      BASEBAND_GUARD_ENABLE: 'false'
+      BASEBAND_GUARD_BOOT: 'false'
+
+    steps:
+      - name: Checkout NonGKI build framework
+        uses: actions/checkout@v6
+
+      - name: Validate inputs and XZ1 defconfig
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${DEFCONFIG_NAME}" || "${DEFCONFIG_NAME}" == *".."* ]]; then
+            echo '::error::Invalid defconfig input.'
+            exit 1
+          fi
+          if [[ ! "${BOOT_SOURCE}" =~ ^https:// ]]; then
+            echo '::error::BOOT_SOURCE must be a direct HTTPS URL to a boot.img file.'
+            exit 1
+          fi
+
+          CONFIG_URL="https://raw.githubusercontent.com/siameena/android_kernel_sony_msm8998/${KERNEL_BRANCH}/arch/arm64/configs/${DEFCONFIG_NAME}"
+          echo "Checking defconfig: ${CONFIG_URL}"
+          curl --fail --location --silent --show-error "${CONFIG_URL}" -o /tmp/xz1_defconfig_check
+          test -s /tmp/xz1_defconfig_check
+          echo 'Defconfig exists.'
+
+          if [[ -n "${EXTRA_CONFIG_FILES:-}" ]]; then
+            IFS=',' read -ra CONFIG_FRAGMENTS <<< "${EXTRA_CONFIG_FILES}"
+            for cfg in "${CONFIG_FRAGMENTS[@]}"; do
+              cfg="$(printf '%s' "$cfg" | xargs)"
+              [[ -n "$cfg" && "$cfg" != *".."* ]] || { echo '::error::Invalid config fragment path.'; exit 1; }
+              FRAGMENT_URL="https://raw.githubusercontent.com/siameena/android_kernel_sony_msm8998/${KERNEL_BRANCH}/arch/arm64/configs/${cfg}"
+              echo "Checking config fragment: ${FRAGMENT_URL}"
+              curl --fail --location --silent --show-error "${FRAGMENT_URL}" -o /tmp/xz1_config_fragment_check
+              test -s /tmp/xz1_config_fragment_check
+            done
+          fi
+
+      - name: Fix stale SUSFS helper metadata
+        if: env.SUSFS_ENABLE == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACTION_FILE='.github/workflows/patch-susfs/action.yml'
+          # The forked helper labels its diagnostic as v2.2.00 although the
+          # included 4.19 patch is v2.4.0. Correct the log label.
+          sed -i 's/SUSFS_VERSION="2.2.00"/SUSFS_VERSION="2.4.0"/' "$ACTION_FILE"
+          # The helper appends a bare (value-less) Kconfig symbol; this symbol
+          # is not present in the included v2.4.0 4.19 patch. Do not append it.
+          sed -i '/echo "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER" >>/d' "$ACTION_FILE"
+
+      - name: Prepare build environment
+        uses: ./.github/workflows/build-env
+
+      - name: Verify SUSFS 4.19 patch version
+        if: env.SUSFS_ENABLE == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PATCH_FILE='/tmp/Patches/Patch/susfs_patch_to_4.19.patch'
+          test -f "$PATCH_FILE"
+          if ! grep -q 'SUSFS_VERSION "v2.4.0"' "$PATCH_FILE"; then
+            echo '::error::The 4.19 patch in this builder fork is not SUSFS v2.4.0. Refusing to continue.'
+            exit 1
+          fi
+          echo 'Verified SUSFS v2.4.0 4.19 patch.'
+
+      - name: Clone kernel and set up SukiSU Nova
+        uses: ./.github/workflows/build-ready
+
+      - name: Apply SUSFS kernel patch
+        uses: ./.github/workflows/patch-susfs
+
+      - name: Apply SukiSU / SUSFS inline hooks
+        uses: ./.github/workflows/patch-no-kprobe
+
+      - name: Build kernel
+        uses: ./.github/workflows/build-process
+
+      - name: Repack matching boot image
+        uses: ./.github/workflows/pack-process
+
+      - name: Rename and verify output boot.img
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${PACK_NAME:-}"
+          test -s "${PACK_NAME}"
+          cp -- "${PACK_NAME}" boot.img
+          rm -rf /tmp/xz1-boot-verify
+          mkdir -p /tmp/xz1-boot-verify
+          python3 mkboottools/unpack_bootimg.py --boot_img=boot.img --out=/tmp/xz1-boot-verify
+          test -s /tmp/xz1-boot-verify/kernel
+          echo 'PACK_NAME=boot.img' >> "$GITHUB_ENV"
+
+      - name: Upload boot.img artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: xz1-g8342-boot-img
+          path: boot.img
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
