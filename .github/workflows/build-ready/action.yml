@@ -185,6 +185,41 @@ runs:
 
         echo "KERNELSU_METHOD=${KERNELSU_METHOD}" >> "$GITHUB_ENV"
 
+    - name: Fix SukiSU Nova SELinux for Linux 4.19
+      shell: bash
+      working-directory: device_kernel
+      run: |
+        set -euo pipefail
+
+        KVER="$(awk '/^VERSION =/{v=$3} /^PATCHLEVEL =/{p=$3} END{print v "." p}' Makefile)"
+        if [[ "$KVER" != "4.19" ]]; then
+          echo "[+] Not Linux 4.19, skipping."
+          exit 0
+        fi
+
+        FILE="drivers/kernelsu/selinux/rules.c"
+        test -f "$FILE"
+
+        python3 - "$FILE" <<'PY'
+        from pathlib import Path
+        import sys
+
+        path = Path(sys.argv[1])
+        source = path.read_text()
+
+        old = "    struct selinux_policy *pol, *old_pol;"
+        new = """#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+            struct selinux_policy *pol, *old_pol;
+        #endif"""
+
+        if new in source:
+            print("[+] Already patched.")
+        elif old in source:
+            path.write_text(source.replace(old, new, 1))
+            print("[+] SELinux 4.19 compatibility fix applied.")
+        else:
+            raise SystemExit("ERROR: Cannot find expected declaration.")
+        PY
     - name: KPM Function Support
       if: env.KPM_ENABLE == 'true'
       shell: bash
