@@ -154,7 +154,7 @@ runs:
               AUTHOR="rsuntk"; REPO="KernelSU"; ORIGIN_BRANCH="master"; KSU_BRANCH="master"; FOLDER="KernelSU"
               ;;
             sukisu)
-              AUTHOR="SukiSU-Nova"; REPO="SukiSU-Nova"; ORIGIN_BRANCH="main"; KSU_BRANCH="builtin"; FOLDER="KernelSU"
+              AUTHOR="SukiSU-Nova"; REPO="SukiSU-Nova"; ORIGIN_BRANCH="builtin"; KSU_BRANCH="builtin"; FOLDER="KernelSU"
               ;;
             next)
               if [[ "${SUSFS_ENABLE:-}" == "true" ]]; then
