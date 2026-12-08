@@ -76,10 +76,6 @@ jobs:
       KERNELSU_AUTO_GET: 'true'
       KERNELSU_AUTO_FORK: 'sukisu'
       KERNELSU_METHOD: 'shell'
-      # Disable optional KPM for Linux 4.19
-      KPM_ENABLE: 'false'
-      KPM_INLINE: 'false'
-      KPM_KPATCH_NEXT: 'false'
 
       # SUSFS 4.19 patch from this NonGKI_Kernel_Build_2nd fork.
       # Its susfs_patch_to_4.19.patch currently defines SUSFS v2.4.0.
