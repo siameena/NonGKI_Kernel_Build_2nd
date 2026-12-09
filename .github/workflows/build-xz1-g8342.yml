@@ -11,6 +11,7 @@ on:
       boot_source:
         description: 'Direct HTTPS download URL of the clean boot.img matching the LineageOS 24.0 build you will flash.'
         required: true
+        default: 'https://github.com/h0353914-yoshino/lineageos-releases/releases/download/lineage-24.0-20261206/boot_noksu.img'
         type: string
       extra_config_files:
         description: 'LineageOS Yoshino + Poplar config fragments, comma-separated.'
@@ -20,11 +21,11 @@ on:
       enable_susfs:
         description: 'Enable the builder repository SUSFS 4.19 patch (v2.4.0) and inline hooks.'
         required: true
-        default: 'false'
+        default: 'true'
         type: choice
         options:
-          - 'false'
           - 'true'
+          - 'false'
 
 permissions:
   contents: read
@@ -45,9 +46,9 @@ jobs:
       DEVICE_CODENAME: 'poplar_dsds'
       ROM_TEXT: 'lineage-24.0-android17'
 
-      # Kernel source: your fork and the LineageOS 24.0 branch
+      # Kernel source: your fork and the LineageOS 24.0 KSU branch
       KERNEL_SOURCE: 'https://github.com/siameena/android_kernel_sony_msm8998.git'
-      KERNEL_BRANCH: 'lineage-24.0'
+      KERNEL_BRANCH: 'lineage-24.0_ksu'
 
       # ARM64 toolchain settings. This mirrors the 4.19 Clang build profile
       # used by the NonGKI builder's existing 4.19 example.
@@ -168,12 +169,12 @@ jobs:
               text = text.replace(old_version, 'SUSFS_VERSION="2.4.0"', 1)
 
           # The v2.4.0 4.19 patch does not define PRIORITY_UID_FILTER.
-          invalid_config = '          echo "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER" >> ./arch/${{ env.KERNEL_ARCH }}/configs/${{ env.DEFCONFIG_NAME }}\n'
+          invalid_config = '        echo "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER" >> ./arch/${{ env.KERNEL_ARCH }}/configs/${{ env.DEFCONFIG_NAME }}\n'
           text = text.replace(invalid_config, '')
 
           # Fix the helper's OR condition: it must fail only when .rej files exist.
-          old_condition = '            elif [[ "${{ env.SKIP_PATCH }}" != "true" ]] || [ -z "${{ env.SUSFS_PATCH_FIXED }}" ]; then'
-          new_condition = '            elif [[ ${#REJ_FILES[@]} -gt 0 ]]; then'
+          old_condition = '        elif [[ "${{ env.SKIP_PATCH }}" != "true" ]] || [ -z "${{ env.SUSFS_PATCH_FIXED }}" ]; then'
+          new_condition = '        elif [[ ${#REJ_FILES[@]} -gt 0 ]]; then'
           if old_condition not in text:
               raise SystemExit('Expected SUSFS reject-check condition was not found; refusing to modify action.yml')
           text = text.replace(old_condition, new_condition, 1)
@@ -200,6 +201,18 @@ jobs:
 
       - name: Clone kernel and set up SukiSU Nova
         uses: ./.github/workflows/build-ready
+
+      # lineage-24.0_ksu enables CONFIG_KSU_KPROBES_HOOK=y in sony/yoshino.config;
+      # strip it so merging config fragments does not conflict with SUSFS inline hooks.
+      - name: Remove KSU kprobe hook from yoshino.config
+        shell: bash
+        working-directory: device_kernel
+        run: |
+          set -euo pipefail
+          if [[ -f arch/arm64/configs/sony/yoshino.config ]]; then
+            sed -i '/CONFIG_KSU_KPROBES_HOOK=y/d' arch/arm64/configs/sony/yoshino.config
+            grep -n 'KSU' arch/arm64/configs/sony/yoshino.config || true
+          fi
 
       # Linux 4.19 does not provide include/linux/static_call.h.
       # SukiSU Nova's common header currently includes it unconditionally;
@@ -339,6 +352,9 @@ jobs:
       - name: Apply SukiSU / SUSFS inline hooks
         uses: ./.github/workflows/patch-no-kprobe
 
+      - name: Build kernel
+        uses: ./.github/workflows/build-process
+
       - name: Build XZ1 Image.gz-dtb required by BoardConfig
         shell: bash
         working-directory: device_kernel
@@ -413,7 +429,7 @@ jobs:
           test -s /tmp/xz1-boot-verify/kernel
           EXPECTED_KERNEL="device_kernel/out/arch/${KERNEL_ARCH}/boot/Image.gz-dtb"
           test -s "$EXPECTED_KERNEL"
-          cmp -s "$EXPECTED_KERNEL" /tmp/xz1-boot-verify/kernel
+          cmp "$EXPECTED_KERNEL" /tmp/xz1-boot-verify/kernel
           echo '[+] Verified boot.img contains the exact Image.gz-dtb kernel.'
           echo 'PACK_NAME=boot.img' >> "$GITHUB_ENV"
 
