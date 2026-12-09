@@ -222,6 +222,9 @@ jobs:
       # SukiSU builtin has a SUSFS-only bug: strncpy() returns a pointer,
       # but the result was used as a byte count for the event buffer.
       # Apply the upstream strscpy() fix; Linux 4.19 provides strscpy().
+      # SukiSU builtin has a SUSFS-only bug: strncpy() returns a pointer,
+      # but the result was used as a byte count for the event buffer.
+      # Apply the upstream strscpy() fix; Linux 4.19 provides strscpy().
       - name: Fix SukiSU SUSFS sulog strncpy length bug
         if: env.SUSFS_ENABLE == 'true'
         shell: bash
@@ -232,61 +235,50 @@ jobs:
           test -s "$FILE"
           python3 - "$FILE" <<'PYFIX'
           from pathlib import Path
+          import re
           import sys
 
           path = Path(sys.argv[1])
-          text = path.read_text()
-          old = '''static __u32 ksu_sulog_copy_filename_kernel(const char *filename, char *dst, __u32 dst_len)
-          {
-              long ret;
+          source = path.read_text()
+          begin = source.find("static __u32 ksu_sulog_copy_filename_kernel(")
+          end = source.find("\\nstatic __u32 ksu_sulog_flatten_argv(", begin)
+          if begin < 0 or end < 0:
+              raise SystemExit("::error::SukiSU sulog function boundaries not found.")
+          function = source[begin:end]
 
-              if (!dst_len)
-                  return 0;
-
-              if (!filename)
-                  return ksu_sulog_copy_empty_string(dst);
-
-              ret = strncpy(dst, filename, dst_len);
-              if (ret <= 0)
-                  return ksu_sulog_copy_empty_string(dst);
-
-              if (ret >= dst_len) {
-                  dst[dst_len - 1] = \\0;
-                  return dst_len;
-              }
-
-              return ret + 1;
-          }'''
-          new = '''static __u32 ksu_sulog_copy_filename_kernel(const char *filename, char *dst, __u32 dst_len)
-          {
-              ssize_t ret;
-
-              if (!dst_len)
-                  return 0;
-
-              if (!filename)
-                  return ksu_sulog_copy_empty_string(dst);
-
-              ret = strscpy(dst, filename, dst_len);
-              if (ret == -E2BIG)
-                  return dst_len; /* truncated; strscpy() already NUL-terminated dst */
-              if (ret <= 0)
-                  return ksu_sulog_copy_empty_string(dst);
-
-              return ret + 1;
-          }'''
-          if new in text:
-              print('[+] SukiSU sulog strscpy fix already present.')
-          elif old in text:
-              path.write_text(text.replace(old, new, 1))
-              print('[+] Applied upstream SukiSU sulog strscpy fix.')
+          if "ret = strscpy(dst, filename, dst_len);" in function and "ssize_t ret;" in function:
+              print("[+] SukiSU sulog strscpy fix already present.")
           else:
-              raise SystemExit('::error::Unexpected SukiSU sulog source; refusing unsafe patch.')
+              if "    long ret;" not in function or "ret = strncpy(dst, filename, dst_len);" not in function:
+                  raise SystemExit("::error::Unexpected SukiSU sulog source; refusing unsafe patch.")
+              function = function.replace("    long ret;", "    ssize_t ret;", 1)
+              function = function.replace("ret = strncpy(dst, filename, dst_len);", "ret = strscpy(dst, filename, dst_len);", 1)
+              tail = re.compile(
+                  r"    if \\(ret <= 0\\)\\n        return ksu_sulog_copy_empty_string\\(dst\\);\\n\\n"
+                  r"    if \\(ret >= dst_len\\) \\{\\n.*?\\n    \\}\\n\\n    return ret \\+ 1;\\n\\}",
+                  re.S,
+              )
+              replacement = (
+                  "    if (ret == -E2BIG)\\n"
+                  "        return dst_len; /* truncated; strscpy() already NUL-terminated dst */\\n"
+                  "    if (ret <= 0)\\n"
+                  "        return ksu_sulog_copy_empty_string(dst);\\n\\n"
+                  "    return ret + 1;\\n}"
+              )
+              function, count = tail.subn(replacement, function, count=1)
+              if count != 1:
+                  raise SystemExit("::error::Could not safely replace the old SukiSU sulog length checks.")
+              path.write_text(source[:begin] + function + source[end:])
+              print("[+] Applied upstream SukiSU sulog strscpy fix.")
+
+          verify = path.read_text()
+          start = verify.find("static __u32 ksu_sulog_copy_filename_kernel(")
+          stop = verify.find("\\nstatic __u32 ksu_sulog_flatten_argv(", start)
+          function = verify[start:stop]
+          if "ssize_t ret;" not in function or "ret = strscpy(dst, filename, dst_len);" not in function or "ret = strncpy(dst, filename, dst_len);" in function:
+              raise SystemExit("::error::SukiSU sulog fix verification failed.")
           PYFIX
 
-      # The kernel branch carries KernelSU-Next hook selections, but this
-      # workflow replaces it with SukiSU Nova. Remove both KSU-Next-only
-      # choice symbols before Kconfig merges the Sony fragments.
       - name: Remove KernelSU-Next hook config for SukiSU
         if: env.KERNELSU_AUTO_FORK == 'sukisu'
         shell: bash
