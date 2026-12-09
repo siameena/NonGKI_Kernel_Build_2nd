@@ -231,7 +231,6 @@ jobs:
           # keep the commit identifier in CONFIG_LOCALVERSION instead.
           : > .scmversion
           test -f .scmversion
-          echo "Pinned kernel release: $(make -s O=out ARCH=arm64 kernelrelease 2>/dev/null || true)"
           echo "Automatic SCM suffix disabled; CONFIG_LOCALVERSION supplies the ROM commit suffix."
       - name: Add ROM-matched SukiSU Linux 4.19 compatibility helpers
         if: env.KERNELSU_AUTO_FORK == 'sukisu'
