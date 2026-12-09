@@ -565,6 +565,20 @@ jobs:
       - name: Build kernel
         uses: ./.github/workflows/build-process
 
+      - name: Upload ROM-pinned kernel failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xz1-g8342-kernel-failure-diagnostics
+          path: |
+            device_kernel/error.log
+            device_kernel/out/.config
+            device_kernel/out/include/config/auto.conf
+            device_kernel/out/include/config/kernel.release
+            device_kernel/include/config/kernel.release
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Verify ROM kernel module ABI release string
         shell: bash
         working-directory: device_kernel
