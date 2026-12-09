@@ -103,7 +103,7 @@ jobs:
       GENERATE_CHIP: 'qcom'
       BUILD_OTHER_CONFIG: 'true'
       MERGE_CONFIG_FILES: ${{ inputs.extra_config_files || 'sony/yoshino.config,sony/poplar.config' }}
-      PREFER_THINLTO: 'false'
+      PREFER_THINLTO: 'true'
       FREE_MORE_SPACE: 'false'
 
       # Fail on SUSFS patch rejects instead of silently building a partial port.
@@ -600,6 +600,9 @@ jobs:
           set -euo pipefail
           CONFIG_FILE="out/.config"
           test -s "$CONFIG_FILE"
+          grep -Fxq "CONFIG_LTO_CLANG=y" "$CONFIG_FILE"
+          grep -Fxq "CONFIG_THINLTO=y" "$CONFIG_FILE"
+          grep -Fxq "CONFIG_CFI_CLANG=y" "$CONFIG_FILE"
           grep -Fxq "CONFIG_KSU=y" "$CONFIG_FILE"
           if grep -Eq '^CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)=y$' "$CONFIG_FILE"; then
             echo "::error::KernelSU-Next hook config must not be enabled with SukiSU Nova."
