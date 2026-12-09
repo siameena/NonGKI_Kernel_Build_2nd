@@ -1,6 +1,9 @@
 name: Build Sony Xperia XZ1 G8342 - LineageOS 24.0
 
 on:
+  push:
+    branches:
+      - mainline
   workflow_dispatch:
     inputs:
       defconfig:
@@ -63,12 +66,12 @@ jobs:
       GCC_32_BRANCH: 'android12L-release'
 
       # Defconfig and base boot image supplied when starting the workflow
-      DEFCONFIG_NAME: ${{ inputs.defconfig }}
+      DEFCONFIG_NAME: ${{ inputs.defconfig || 'vendor/msm8998-perf_defconfig' }}
       DEFCONFIG_SOURCE: ''
       DEFCONFIG_ORIGIN_IMAGE: ''
       DEFCONFIG_FROM_BOOT: 'false'
-      BOOT_SOURCE: ${{ inputs.boot_source }}
-      EXTRA_CONFIG_FILES: ${{ inputs.extra_config_files }}
+      BOOT_SOURCE: ${{ inputs.boot_source || 'https://github.com/h0353914-yoshino/lineageos-releases/releases/download/lineage-24.0-20261206/boot_noksu.img' }}
+      EXTRA_CONFIG_FILES: ${{ inputs.extra_config_files || 'sony/yoshino.config,sony/poplar.config' }}
 
       # SukiSU Nova: the builder's sukisu option installs the upstream
       # SukiSU-Nova setup script and its builtin branch.
@@ -80,7 +83,7 @@ jobs:
 
       # SUSFS 4.19 patch from this NonGKI_Kernel_Build_2nd fork.
       # Its susfs_patch_to_4.19.patch currently defines SUSFS v2.4.0.
-      SUSFS_ENABLE: ${{ inputs.enable_susfs }}
+      SUSFS_ENABLE: ${{ inputs.enable_susfs || 'true' }}
       SUSFS_FIXED: 'false'
       PATCHES_SOURCE: ''
       PATCHES_BRANCH: ''
@@ -96,7 +99,7 @@ jobs:
       NEED_SAFE_DTBO: 'false'
       GENERATE_DTB: 'false'
       GENERATE_CHIP: 'qcom'
-      BUILD_OTHER_CONFIG: ${{ inputs.extra_config_files != '' }}
+      BUILD_OTHER_CONFIG: 'true'
       MERGE_CONFIG_FILES: ${{ inputs.extra_config_files }}
       PREFER_THINLTO: 'true'
       FREE_MORE_SPACE: 'false'
