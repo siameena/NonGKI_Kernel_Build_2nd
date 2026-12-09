@@ -219,6 +219,71 @@ jobs:
       - name: Clone kernel and set up SukiSU Nova
         uses: ./.github/workflows/build-ready
 
+      # SukiSU builtin has a SUSFS-only bug: strncpy() returns a pointer,
+      # but the result was used as a byte count for the event buffer.
+      # Apply the upstream strscpy() fix; Linux 4.19 provides strscpy().
+      - name: Fix SukiSU SUSFS sulog strncpy length bug
+        if: env.SUSFS_ENABLE == 'true'
+        shell: bash
+        working-directory: device_kernel
+        run: |
+          set -euo pipefail
+          FILE="drivers/kernelsu/kernel/sulog/event.c"
+          test -s "$FILE"
+          python3 - "$FILE" <<'PYFIX'
+          from pathlib import Path
+          import sys
+
+          path = Path(sys.argv[1])
+          text = path.read_text()
+          old = '''static __u32 ksu_sulog_copy_filename_kernel(const char *filename, char *dst, __u32 dst_len)
+          {
+              long ret;
+
+              if (!dst_len)
+                  return 0;
+
+              if (!filename)
+                  return ksu_sulog_copy_empty_string(dst);
+
+              ret = strncpy(dst, filename, dst_len);
+              if (ret <= 0)
+                  return ksu_sulog_copy_empty_string(dst);
+
+              if (ret >= dst_len) {
+                  dst[dst_len - 1] = \\0;
+                  return dst_len;
+              }
+
+              return ret + 1;
+          }'''
+          new = '''static __u32 ksu_sulog_copy_filename_kernel(const char *filename, char *dst, __u32 dst_len)
+          {
+              ssize_t ret;
+
+              if (!dst_len)
+                  return 0;
+
+              if (!filename)
+                  return ksu_sulog_copy_empty_string(dst);
+
+              ret = strscpy(dst, filename, dst_len);
+              if (ret == -E2BIG)
+                  return dst_len; /* truncated; strscpy() already NUL-terminated dst */
+              if (ret <= 0)
+                  return ksu_sulog_copy_empty_string(dst);
+
+              return ret + 1;
+          }'''
+          if new in text:
+              print('[+] SukiSU sulog strscpy fix already present.')
+          elif old in text:
+              path.write_text(text.replace(old, new, 1))
+              print('[+] Applied upstream SukiSU sulog strscpy fix.')
+          else:
+              raise SystemExit('::error::Unexpected SukiSU sulog source; refusing unsafe patch.')
+          PYFIX
+
       # The kernel branch carries KernelSU-Next hook selections, but this
       # workflow replaces it with SukiSU Nova. Remove both KSU-Next-only
       # choice symbols before Kconfig merges the Sony fragments.
