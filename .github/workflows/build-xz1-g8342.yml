@@ -1,9 +1,6 @@
 name: Build Sony Xperia XZ1 G8342 - LineageOS 24.0
 
 on:
-  push:
-    branches:
-      - mainline
   workflow_dispatch:
     inputs:
       defconfig:
