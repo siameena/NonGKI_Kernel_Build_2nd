@@ -83,7 +83,7 @@ runs:
 
             # Android 17 Yoshino 4.19 tree backports fs_context and mmap_read_lock().
             # The stock 4.19 SUSFS patch targets the older vfs_kern_mount/mmap_sem code.
-            if [[ "${KERNEL_BRANCH:-}" == "lineage-24.0_ksu" ]]; then
+            if [[ "${KERNEL_BRANCH:-}" == "lineage-24.0_ksu" || "${KERNEL_BRANCH:-}" == "lineage-24.0-rom-20261206" ]]; then
               python3 - <<'PYSUSFS'
           from pathlib import Path
 
