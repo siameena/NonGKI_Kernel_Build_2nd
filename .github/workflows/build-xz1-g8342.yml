@@ -35,7 +35,7 @@ permissions:
 
 jobs:
   build-kernel:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[autobuild-xz1-nosusfs]') || contains(github.event.head_commit.message, '[autobuild-xz1-susfs]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[autobuild-xz1-nosusfs]') || contains(github.event.head_commit.message, '[autobuild-xz1-susfs]') || contains(github.event.head_commit.message, '[autobuild-xz1-modules]')
     name: XZ1 G8342 / MSM8998 / Linux 4.19.325
     runs-on: ubuntu-22.04
     timeout-minutes: 360
@@ -49,6 +49,7 @@ jobs:
       DEVICE_NAME: 'sony_xperia_xz1_g8342'
       DEVICE_CODENAME: 'poplar_dsds'
       ROM_TEXT: 'lineage-24.0-android17'
+      MODULES_ONLY: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[autobuild-xz1-modules]') && 'true' || 'false' }}
 
       # Kernel source: your fork and the LineageOS 24.0 KSU branch
       KERNEL_SOURCE: 'https://github.com/siameena/android_kernel_sony_msm8998.git'
@@ -578,6 +579,96 @@ jobs:
       - name: Build kernel
         uses: ./.github/workflows/build-process
 
+      - name: Build NFC modules with the exact kernel build configuration
+        if: env.MODULES_ONLY == 'true'
+        shell: bash
+        working-directory: device_kernel
+        run: |
+          set -euo pipefail
+
+          EXPECTED='4.19.325-cip136-st20-perf-g17c62726d435'
+          export PATH="$GITHUB_WORKSPACE/clang-custom/bin:$PATH"
+          for tool_arg in "${GCC_64:-}" "${GCC_32:-}"; do
+            if [[ -n "$tool_arg" ]]; then
+              export "$tool_arg"
+            fi
+          done
+
+          test -s out/.config
+          grep -Fxq 'CONFIG_MODVERSIONS=y' out/.config
+          grep -Fxq 'CONFIG_NFC_PN553_DEVICES=m' out/.config
+          grep -Fxq 'CONFIG_NFC_CARILLON=m' out/.config
+
+          ACTUAL="$(make -s O=out ARCH="$KERNEL_ARCH" kernelrelease)"
+          [[ "$ACTUAL" == "$EXPECTED" ]] || {
+            echo "::error::Kernel release mismatch: $ACTUAL"
+            exit 1
+          }
+
+          # Ensure the two in-tree modules are emitted using this exact
+          # configured kernel build and its generated Module.symvers.
+          make -j"$(nproc --all)" CC="ccache clang" \
+            CLANG_TRIPLE=aarch64-linux-gnu- LLVM=1 LLVM_IAS=1 \
+            O=out ARCH="$KERNEL_ARCH" modules
+
+          PN553="out/drivers/misc/pn553.ko"
+          CARILLON="out/drivers/misc/carillon/sony_carillon_nfc.ko"
+          test -s "$PN553"
+          test -s "$CARILLON"
+          test -s out/Module.symvers
+
+          EXPECTED_VERMAGIC="$EXPECTED SMP preempt mod_unload modversions aarch64"
+          mkdir -p "$GITHUB_WORKSPACE/nfc-modules"
+          for module in "$PN553" "$CARILLON"; do
+            VERMAGIC="$(modinfo -F vermagic "$module")"
+            echo "$module: $VERMAGIC"
+            [[ "$VERMAGIC" == "$EXPECTED_VERMAGIC" ]] || {
+              echo "::error::Unexpected vermagic in $module"
+              exit 1
+            }
+          done
+
+          EXPECTED_CRC="$(awk '$2 == "module_layout" { print tolower($1); exit }' out/Module.symvers)"
+          [[ -n "$EXPECTED_CRC" ]] || {
+            echo "::error::module_layout CRC was not found in out/Module.symvers"
+            exit 1
+          }
+          for module in "$PN553" "$CARILLON"; do
+            ACTUAL_CRC="$(modprobe --dump-modversions "$module" | awk '$2 == "module_layout" { print tolower($1); exit }')"
+            echo "$(basename "$module") module_layout CRC: $ACTUAL_CRC (kernel: $EXPECTED_CRC)"
+            [[ -n "$ACTUAL_CRC" && "$ACTUAL_CRC" == "$EXPECTED_CRC" ]] || {
+              echo "::error::module_layout CRC mismatch in $module"
+              exit 1
+            }
+          done
+
+          cp "$PN553" "$GITHUB_WORKSPACE/nfc-modules/pn553.ko"
+          cp "$CARILLON" "$GITHUB_WORKSPACE/nfc-modules/sony_carillon_nfc.ko"
+          {
+            echo "device=Sony Xperia XZ1 G8342 / poplar_dsds"
+            echo "kernel_release=$ACTUAL"
+            echo "kernel_source=$KERNEL_SOURCE"
+            echo "kernel_branch=$KERNEL_BRANCH"
+            echo "kernel_commit=$(git rev-parse HEAD)"
+            echo "module_layout_crc=$EXPECTED_CRC"
+            echo
+            modinfo "$GITHUB_WORKSPACE/nfc-modules/pn553.ko"
+            echo
+            modinfo "$GITHUB_WORKSPACE/nfc-modules/sony_carillon_nfc.ko"
+            echo
+            sha256sum "$GITHUB_WORKSPACE/nfc-modules/"*.ko
+          } > "$GITHUB_WORKSPACE/nfc-modules/BUILD-INFO.txt"
+
+      - name: Upload XZ1 NFC modules only
+        if: env.MODULES_ONLY == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: xz1-g8342-nfc-modules
+          path: nfc-modules/
+          if-no-files-found: error
+          retention-days: 14
+
+
       - name: Upload ROM-pinned kernel failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
@@ -632,6 +723,7 @@ jobs:
           echo "[+] Final SukiSU/SUSFS Kconfig checks passed."
 
       - name: Build XZ1 Image.gz-dtb required by BoardConfig
+        if: env.MODULES_ONLY != 'true'
         shell: bash
         working-directory: device_kernel
         run: |
@@ -681,9 +773,11 @@ jobs:
           PY
 
       - name: Repack matching boot image
+        if: env.MODULES_ONLY != 'true'
         uses: ./.github/workflows/pack-process
 
       - name: Rename and verify output boot.img
+        if: env.MODULES_ONLY != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -710,6 +804,7 @@ jobs:
           echo 'PACK_NAME=boot.img' >> "$GITHUB_ENV"
 
       - name: Upload boot.img artifact
+        if: env.MODULES_ONLY != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: xz1-g8342-boot-img
