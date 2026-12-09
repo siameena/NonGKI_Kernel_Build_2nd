@@ -21,17 +21,21 @@ on:
       enable_susfs:
         description: 'Enable the builder repository SUSFS 4.19 patch (v2.4.0) and inline hooks.'
         required: true
-        default: 'true'
+        default: 'false'
         type: choice
         options:
           - 'true'
           - 'false'
+  push:
+    branches:
+      - mainline
 
 permissions:
   contents: read
 
 jobs:
   build-kernel:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[autobuild-xz1-nosusfs]')
     name: XZ1 G8342 / MSM8998 / Linux 4.19.325
     runs-on: ubuntu-22.04
     timeout-minutes: 360
@@ -80,7 +84,7 @@ jobs:
 
       # SUSFS 4.19 patch from this NonGKI_Kernel_Build_2nd fork.
       # Its susfs_patch_to_4.19.patch currently defines SUSFS v2.4.0.
-      SUSFS_ENABLE: ${{ inputs.enable_susfs || 'true' }}
+      SUSFS_ENABLE: ${{ inputs.enable_susfs || 'false' }}
       SUSFS_FIXED: 'false'
       PATCHES_SOURCE: ''
       PATCHES_BRANCH: ''
@@ -97,7 +101,7 @@ jobs:
       GENERATE_DTB: 'false'
       GENERATE_CHIP: 'qcom'
       BUILD_OTHER_CONFIG: 'true'
-      MERGE_CONFIG_FILES: ${{ inputs.extra_config_files }}
+      MERGE_CONFIG_FILES: ${{ inputs.extra_config_files || 'sony/yoshino.config,sony/poplar.config' }}
       PREFER_THINLTO: 'true'
       FREE_MORE_SPACE: 'false'
 
