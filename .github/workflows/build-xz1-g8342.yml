@@ -281,6 +281,58 @@ jobs:
 
           grep -n -B2 -A3 'KSU_CAN_USE_KPM' "$FILE"
 
+      # The build-ready action may pass -DKSU_NO_PREINIT=1 through compiler flags.
+      # Guard the header definition so Clang -Werror does not report a redefinition.
+      - name: Fix SukiSU Preinit macro redefinition
+        if: env.KERNELSU_AUTO_FORK == 'sukisu'
+        shell: bash
+        working-directory: device_kernel
+        run: |
+          set -euo pipefail
+          FILE="drivers/kernelsu/preinit/common/preinit.h"
+          if [[ ! -f "$FILE" ]]; then
+            echo "::error::SukiSU Preinit header not found: $FILE"
+            exit 1
+          fi
+
+          python3 - "$FILE" <<'PYFIX'
+          from pathlib import Path
+          import sys
+
+          path = Path(sys.argv[1])
+          lines = path.read_text().splitlines()
+          targets = [
+              i for i, line in enumerate(lines)
+              if line.strip() == "#define KSU_NO_PREINIT"
+          ]
+
+          if not targets:
+              if any(line.strip() == "#ifndef KSU_NO_PREINIT" for line in lines):
+                  print("[+] Preinit macro guard already present.")
+                  raise SystemExit(0)
+              raise SystemExit("ERROR: KSU_NO_PREINIT definition not found.")
+
+          changed = False
+          for i in reversed(targets):
+              if i > 0 and lines[i - 1].strip() == "#ifndef KSU_NO_PREINIT":
+                  continue
+              indent = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
+              lines[i:i + 1] = [
+                  indent + "#ifndef KSU_NO_PREINIT",
+                  lines[i],
+                  indent + "#endif",
+              ]
+              changed = True
+
+          if changed:
+              path.write_text("\n".join(lines) + "\n")
+              print("[+] Guarded KSU_NO_PREINIT against command-line redefinition.")
+          else:
+              print("[+] Preinit macro guard already present.")
+          PYFIX
+
+          grep -n -B2 -A4 'KSU_NO_PREINIT' "$FILE"
+
       - name: Apply SUSFS kernel patch
         uses: ./.github/workflows/patch-susfs
 
