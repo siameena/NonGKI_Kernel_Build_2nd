@@ -228,6 +228,7 @@ jobs:
         working-directory: device_kernel
         run: |
           set -euo pipefail
+          # setup.sh links drivers/kernelsu directly to the repository kernel/ directory.
           FILE="drivers/kernelsu/sulog/event.c"
           test -s "$FILE"
           python3 - "$FILE" <<'PYFIX'
