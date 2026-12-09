@@ -102,35 +102,35 @@ runs:
           if "static struct mount *susfs_alloc_non_unshare_ksu_vfsmnt" not in s:
               raise SystemExit("[!] SUSFS helper was not applied to fs/namespace.c; refusing an incomplete build.")
 
-          include = "#ifdef CONFIG_KSU_SUSFS\\n#include <linux/susfs_def.h>\\n#endif // #ifdef CONFIG_KSU_SUSFS\\n"
+          include = "#ifdef CONFIG_KSU_SUSFS\n#include <linux/susfs_def.h>\n#endif // #ifdef CONFIG_KSU_SUSFS\n"
           if "#include <linux/susfs_def.h>" not in s:
-              marker = '#include "pnode.h"\\n'
+              marker = '#include "pnode.h"\n'
               if s.count(marker) != 1:
                   raise SystemExit("[!] Cannot locate fs/namespace.c include insertion point.")
               s = s.replace(marker, include + marker, 1)
 
           declarations = (
-              "#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\\n"
-              "extern bool susfs_is_current_ksu_domain(void);\\n"
-              "extern struct static_key_true susfs_is_sdcard_android_data_not_decrypted;\\n"
-              "#define CL_COPY_MNT_NS BIT(25) /* used by copy_mnt_ns() */\\n"
-              "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\\n\\n"
+              "#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n"
+              "extern bool susfs_is_current_ksu_domain(void);\n"
+              "extern struct static_key_true susfs_is_sdcard_android_data_not_decrypted;\n"
+              "#define CL_COPY_MNT_NS BIT(25) /* used by copy_mnt_ns() */\n"
+              "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n\n"
           )
-          decl_marker = "/* Maximum number of mounts in a mount namespace */\\n"
+          decl_marker = "/* Maximum number of mounts in a mount namespace */\n"
           if "extern struct static_key_true susfs_is_sdcard_android_data_not_decrypted;" not in s:
               if s.count(decl_marker) != 1:
                   raise SystemExit("[!] Cannot locate fs/namespace.c SUSFS declaration point.")
               s = s.replace(decl_marker, declarations + decl_marker, 1)
 
-          old_alloc = '\\tmnt = alloc_vfsmnt(fc->source ?: "none");'
+          old_alloc = '\tmnt = alloc_vfsmnt(fc->source ?: "none");'
           new_alloc = (
-              "#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\\n"
-              "\\tif (static_branch_unlikely(&susfs_is_sdcard_android_data_not_decrypted) &&\\n"
-              "\\t    susfs_is_current_ksu_domain())\\n"
-              "\\t\\tmnt = susfs_alloc_non_unshare_ksu_vfsmnt(fc->source ?: \\"none\\");\\n"
-              "\\telse\\n"
-              "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\\n"
-              "\\t\\tmnt = alloc_vfsmnt(fc->source ?: \\"none\\");"
+              "#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n"
+              "\tif (static_branch_unlikely(&susfs_is_sdcard_android_data_not_decrypted) &&\n"
+              "\t    susfs_is_current_ksu_domain())\n"
+              "\t\tmnt = susfs_alloc_non_unshare_ksu_vfsmnt(fc->source ?: \"none\");\n"
+              "\telse\n"
+              "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n"
+              "\t\tmnt = alloc_vfsmnt(fc->source ?: \"none\");"
           )
           if "susfs_alloc_non_unshare_ksu_vfsmnt(fc->source ?: " in s:
               pass
@@ -144,10 +144,10 @@ runs:
           path = "fs/proc/task_mmu.c"
           s = read(path)
           if "#include <linux/susfs_def.h>" not in s:
-              marker = "#include <linux/ctype.h>\\n"
+              marker = "#include <linux/ctype.h>\n"
               if s.count(marker) != 1:
                   raise SystemExit("[!] Cannot locate task_mmu.c SUSFS include insertion point.")
-              s = s.replace(marker, marker + "#ifdef CONFIG_KSU_SUSFS_SUS_MAP\\n#include <linux/susfs_def.h>\\n#endif\\n", 1)
+              s = s.replace(marker, marker + "#ifdef CONFIG_KSU_SUSFS_SUS_MAP\n#include <linux/susfs_def.h>\n#endif\n", 1)
 
           start = s.find("static ssize_t pagemap_read(")
           end = s.find("static int pagemap_open(", start)
@@ -155,26 +155,26 @@ runs:
               raise SystemExit("[!] Cannot locate pagemap_read() boundaries.")
           fn = s[start:end]
           if "struct vm_area_struct *vma;" not in fn:
-              marker = "\\tstruct mm_walk pagemap_walk = {};\\n"
+              marker = "\tstruct mm_walk pagemap_walk = {};\n"
               if fn.count(marker) != 1:
                   raise SystemExit("[!] Cannot locate pagemap_read() local declarations.")
-              fn = fn.replace(marker, marker + "#ifdef CONFIG_KSU_SUSFS_SUS_MAP\\n\\tstruct vm_area_struct *vma;\\n#endif\\n", 1)
+              fn = fn.replace(marker, marker + "#ifdef CONFIG_KSU_SUSFS_SUS_MAP\n\tstruct vm_area_struct *vma;\n#endif\n", 1)
 
           old_walk = (
-              "\\t\\tret = walk_page_range(start_vaddr, end, &pagemap_walk);\\n"
-              "\\t\\tmmap_read_unlock(mm);"
+              "\t\tret = walk_page_range(start_vaddr, end, &pagemap_walk);\n"
+              "\t\tmmap_read_unlock(mm);"
           )
           new_walk = (
-              "#ifdef CONFIG_KSU_SUSFS_SUS_MAP\\n"
-              "\\t\\tvma = find_vma(mm, start_vaddr);\\n"
-              "\\t\\tif (vma && vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))\\n"
-              "\\t\\t\\tgoto susfs_skip_pagemap_walk;\\n"
-              "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP\\n"
-              "\\t\\tret = walk_page_range(start_vaddr, end, &pagemap_walk);\\n"
-              "#ifdef CONFIG_KSU_SUSFS_SUS_MAP\\n"
-              "susfs_skip_pagemap_walk:\\n"
-              "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP\\n"
-              "\\t\\tmmap_read_unlock(mm);"
+              "#ifdef CONFIG_KSU_SUSFS_SUS_MAP\n"
+              "\t\tvma = find_vma(mm, start_vaddr);\n"
+              "\t\tif (vma && vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))\n"
+              "\t\t\tgoto susfs_skip_pagemap_walk;\n"
+              "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP\n"
+              "\t\tret = walk_page_range(start_vaddr, end, &pagemap_walk);\n"
+              "#ifdef CONFIG_KSU_SUSFS_SUS_MAP\n"
+              "susfs_skip_pagemap_walk:\n"
+              "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP\n"
+              "\t\tmmap_read_unlock(mm);"
           )
           if "goto susfs_skip_pagemap_walk;" not in fn:
               if fn.count(old_walk) != 1:
@@ -188,18 +188,18 @@ runs:
           path = "fs/super.c"
           s = read(path)
           if "#include <linux/susfs_def.h>" not in s:
-              marker = '#include "internal.h"\\n'
+              marker = '#include "internal.h"\n'
               if s.count(marker) != 1:
                   raise SystemExit("[!] Cannot locate fs/super.c SUSFS include insertion point.")
-              s = s.replace(marker, "#ifdef CONFIG_KSU_SUSFS\\n#include <linux/susfs_def.h>\\n#endif // #ifdef CONFIG_KSU_SUSFS\\n" + marker, 1)
+              s = s.replace(marker, "#ifdef CONFIG_KSU_SUSFS\n#include <linux/susfs_def.h>\n#endif // #ifdef CONFIG_KSU_SUSFS\n" + marker, 1)
           if "extern struct static_key_true susfs_is_sdcard_android_data_not_decrypted;" not in s:
-              marker = '#include "internal.h"\\n'
+              marker = '#include "internal.h"\n'
               declarations = (
                   marker +
-                  "#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\\n"
-                  "extern bool susfs_is_current_ksu_domain(void);\\n"
-                  "extern struct static_key_true susfs_is_sdcard_android_data_not_decrypted;\\n"
-                  "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\\n"
+                  "#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n"
+                  "extern bool susfs_is_current_ksu_domain(void);\n"
+                  "extern struct static_key_true susfs_is_sdcard_android_data_not_decrypted;\n"
+                  "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n"
               )
               s = s.replace(marker, declarations, 1)
           if "DEFAULT_KSU_MNT_MINOR_DEV" not in s:
