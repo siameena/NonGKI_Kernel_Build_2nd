@@ -219,6 +219,20 @@ jobs:
 
       - name: Clone kernel and set up SukiSU Nova
         uses: ./.github/workflows/build-ready
+
+      - name: Pin exact ROM kernel release and suppress automatic SCM suffix
+        shell: bash
+        working-directory: device_kernel
+        run: |
+          set -euo pipefail
+          # scripts/setlocalversion appends '+' when this source tree is modified,
+          # even with CONFIG_LOCALVERSION_AUTO disabled. The ROM's vendor modules
+          # require the exact release string, so provide an empty .scmversion and
+          # keep the commit identifier in CONFIG_LOCALVERSION instead.
+          : > .scmversion
+          test -f .scmversion
+          echo "Pinned kernel release: $(make -s O=out ARCH=arm64 kernelrelease 2>/dev/null || true)"
+          echo "Automatic SCM suffix disabled; CONFIG_LOCALVERSION supplies the ROM commit suffix."
       - name: Add ROM-matched SukiSU Linux 4.19 compatibility helpers
         if: env.KERNELSU_AUTO_FORK == 'sukisu'
         shell: bash
