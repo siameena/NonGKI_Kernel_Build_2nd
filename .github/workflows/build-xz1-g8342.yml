@@ -97,7 +97,7 @@ jobs:
       GENERATE_CHIP: 'qcom'
       BUILD_OTHER_CONFIG: ${{ inputs.extra_config_files != '' }}
       MERGE_CONFIG_FILES: ${{ inputs.extra_config_files }}
-      PREFER_THINLTO: 'false'
+      PREFER_THINLTO: 'true'
       FREE_MORE_SPACE: 'false'
 
       # Fail on SUSFS patch rejects instead of silently building a partial port.
