@@ -52,13 +52,13 @@ jobs:
 
       # Kernel source: your fork and the LineageOS 24.0 KSU branch
       KERNEL_SOURCE: 'https://github.com/siameena/android_kernel_sony_msm8998.git'
-      KERNEL_BRANCH: 'lineage-24.0_ksu'
+      KERNEL_BRANCH: 'lineage-24.0-rom-20261206'
 
       # ARM64 toolchain settings. This mirrors the 4.19 Clang build profile
       # used by the NonGKI builder's existing 4.19 example.
       CUSTOM_CMDS: 'CLANG_TRIPLE=aarch64-linux-gnu-'
       EXTRA_CMDS: 'LLVM=1 LLVM_IAS=1'
-      CLANG_SOURCE: 'https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-Linux-X64.tar.xz'
+      CLANG_SOURCE: 'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-17.0.0_r2/clang-r596125.tar.gz'
       CLANG_BRANCH: ''
       GCC_GNU: 'false'
       GCC_64_SOURCE: 'https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/aarch64/aarch64-linux-android-4.9.git'
@@ -102,7 +102,7 @@ jobs:
       GENERATE_CHIP: 'qcom'
       BUILD_OTHER_CONFIG: 'true'
       MERGE_CONFIG_FILES: ${{ inputs.extra_config_files || 'sony/yoshino.config,sony/poplar.config' }}
-      PREFER_THINLTO: 'true'
+      PREFER_THINLTO: 'false'
       FREE_MORE_SPACE: 'false'
 
       # Fail on SUSFS patch rejects instead of silently building a partial port.
@@ -218,6 +218,122 @@ jobs:
 
       - name: Clone kernel and set up SukiSU Nova
         uses: ./.github/workflows/build-ready
+      - name: Add ROM-matched SukiSU Linux 4.19 compatibility helpers
+        if: env.KERNELSU_AUTO_FORK == 'sukisu'
+        shell: bash
+        working-directory: device_kernel
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+
+          # SukiSU Nova's kernel_umount feature calls path_umount(), which was
+          # added by the KSU-Next integration commit in the newer branch.
+          # Re-add only this small API to the exact ROM source baseline.
+          internal = Path("fs/internal.h")
+          text = internal.read_text()
+          declaration = "int path_umount(struct path *path, int flags);"
+          if declaration not in text:
+              marker = "extern void __init mnt_init(void);"
+              if text.count(marker) != 1:
+                  raise SystemExit("Cannot safely locate fs/internal.h mnt_init declaration.")
+              internal.write_text(text.replace(marker, marker + "\n" + declaration, 1))
+
+          namespace = Path("fs/namespace.c")
+          text = namespace.read_text()
+          if "int path_umount(struct path *path, int flags)" not in text:
+              marker = "\nstatic bool is_mnt_ns_file(struct dentry *dentry)\n"
+              if text.count(marker) != 1:
+                  raise SystemExit("Cannot safely locate fs/namespace.c insertion point for path_umount.")
+              helper = """
+          static int can_umount(const struct path *path, int flags)
+          {
+              struct mount *mnt = real_mount(path->mnt);
+
+              if (flags & ~(MNT_FORCE | MNT_DETACH | MNT_EXPIRE | UMOUNT_NOFOLLOW))
+                  return -EINVAL;
+              if (!may_mount())
+                  return -EPERM;
+              if (path->dentry != path->mnt->mnt_root)
+                  return -EINVAL;
+              if (!check_mnt(mnt))
+                  return -EINVAL;
+              if (mnt->mnt.mnt_flags & MNT_LOCKED)
+                  return -EINVAL;
+              if ((flags & MNT_FORCE) && !capable(CAP_SYS_ADMIN))
+                  return -EPERM;
+              return 0;
+          }
+
+          int path_umount(struct path *path, int flags)
+          {
+              struct mount *mnt = real_mount(path->mnt);
+              int ret;
+
+              ret = can_umount(path, flags);
+              if (!ret)
+                  ret = do_umount(mnt, flags);
+              dput(path->dentry);
+              mntput_no_expire(mnt);
+              return ret;
+          }
+          """
+              namespace.write_text(text.replace(marker, "\n" + helper + marker, 1))
+
+          # Match the minimal legacy __nocfi compatibility header used by the
+          # upstream KernelSU-Next 4.19 integration; this is still required by
+          # SukiSU Nova when built on the original ROM kernel revision.
+          compat = Path("include/linux/kernelsu_legacy_compat.h")
+          header = (
+              "/* SPDX-License-Identifier: GPL-2.0 */\n"
+              "#ifndef _LINUX_KERNELSU_LEGACY_COMPAT_H\n"
+              "#define _LINUX_KERNELSU_LEGACY_COMPAT_H\n\n"
+              "#ifndef __nocfi\n"
+              "#define __nocfi\n"
+              "#endif\n\n"
+              "#endif /* _LINUX_KERNELSU_LEGACY_COMPAT_H */\n"
+          )
+          if compat.exists():
+              if "__nocfi" not in compat.read_text():
+                  raise SystemExit("Existing kernelsu_legacy_compat.h is unexpected.")
+          else:
+              compat.write_text(header)
+
+          makefile = Path("drivers/Makefile")
+          text = makefile.read_text()
+          include_flag = "subdir-ccflags-y += -include $(srctree)/include/linux/kernelsu_legacy_compat.h"
+          if include_flag not in text:
+              marker = "obj-$(CONFIG_KSU) += kernelsu/"
+              if text.count(marker) != 1:
+                  raise SystemExit("Cannot safely locate KSU object line in drivers/Makefile.")
+              block = (
+                  marker + "\n\n"
+                  "ifeq ($(CONFIG_KSU),y)\n"
+                  + include_flag + "\n"
+                  "endif"
+              )
+              makefile.write_text(text.replace(marker, block, 1))
+
+          # Preserve the exact release string expected by this ROM's vendor
+          # modules. Disable automatic '-dirty' SCM suffixes from injected code.
+          defconfig = Path("arch/arm64/configs") / os.environ["DEFCONFIG_NAME"]
+          lines = [
+              line for line in defconfig.read_text().splitlines()
+              if not line.startswith("CONFIG_LOCALVERSION=")
+              and not line.startswith("CONFIG_LOCALVERSION_AUTO=")
+              and line.strip() != "# CONFIG_LOCALVERSION_AUTO is not set"
+          ]
+          lines += [
+              'CONFIG_LOCALVERSION="-perf-g17c62726d435"',
+              "# CONFIG_LOCALVERSION_AUTO is not set",
+          ]
+          defconfig.write_text("\n".join(lines) + "\n")
+
+          print("[+] ROM-matched path_umount and __nocfi compatibility helpers are ready.")
+          print("[+] Defconfig localversion pinned to -perf-g17c62726d435 with LOCALVERSION_AUTO disabled.")
+          PY
+
 
       # SukiSU builtin has a SUSFS-only bug: strncpy() returns a pointer,
       # but the result was used as a byte count for the event buffer.
@@ -447,6 +563,20 @@ jobs:
 
       - name: Build kernel
         uses: ./.github/workflows/build-process
+
+      - name: Verify ROM kernel module ABI release string
+        shell: bash
+        working-directory: device_kernel
+        run: |
+          set -euo pipefail
+          EXPECTED='4.19.325-cip136-st20-perf-g17c62726d435'
+          ACTUAL="$(make -s O=out ARCH="$KERNEL_ARCH" kernelrelease)"
+          echo "Expected ROM kernel release: $EXPECTED"
+          echo "Built kernel release:        $ACTUAL"
+          if [[ "$ACTUAL" != "$EXPECTED" ]]; then
+            echo "::error::Kernel release does not match the ROM vendor-module ABI."
+            exit 1
+          fi
 
       - name: Verify final SukiSU/SUSFS Kconfig
         shell: bash
