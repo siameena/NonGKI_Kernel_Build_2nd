@@ -228,7 +228,7 @@ jobs:
         working-directory: device_kernel
         run: |
           set -euo pipefail
-          FILE="drivers/kernelsu/kernel/sulog/event.c"
+          FILE="drivers/kernelsu/sulog/event.c"
           test -s "$FILE"
           python3 - "$FILE" <<'PYFIX'
           from pathlib import Path
