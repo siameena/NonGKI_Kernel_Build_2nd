@@ -371,37 +371,3 @@ extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void 
     esac
 
 done
- "arch/${KERNEL_ARCH}/configs/${DEFCONFIG_NAME}" 2>/dev/null; then
-            # SukiSU Nova uses the LSM task_fix_setuid hook without SUSFS.
-            # Its manual ksu_handle_setresuid() entrypoint is only built with CONFIG_KSU_SUSFS.
-            echo "[-] SukiSU Nova without SUSFS uses LSM task_fix_setuid; skipping syscall setresuid hook."
-
-        elif grep -rq --include="*.c" --include="*.h" "ksu_handle_setresuid" "drivers/kernelsu/" >/dev/null 2>&1; then
-
-            if grep -q "__sys_setresuid" "kernel/sys.c" >/dev/null 2>&1; then
-                sed -i '/long __sys_setresuid(uid_t ruid, uid_t euid, uid_t suid)/i\#ifdef CONFIG_KSU\nextern int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid);\n#endif\n' kernel/sys.c
-                if grep -q "ruid_new" "kernel/sys.c"; then
-                    sed -i '/bool ruid_new, euid_new, suid_new;/a\#ifdef CONFIG_KSU\n\t(void)ksu_handle_setresuid(ruid, euid, suid);\n#endif\n' kernel/sys.c
-                else
-                    sed -i '/kuid_t kruid, keuid, ksuid;/a\#ifdef CONFIG_KSU\n\t(void)ksu_handle_setresuid(ruid, euid, suid);\n#endif\n' kernel/sys.c
-                fi
-            else
-                sed -i '/^SYSCALL_DEFINE3(setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)/i\#ifdef CONFIG_KSU\nextern int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid);\n#endif\n' kernel/sys.c
-                sed -i '/kuid_t kruid, keuid, ksuid;/a\#ifdef CONFIG_KSU\n\t(void)ksu_handle_setresuid(ruid, euid, suid);\n#endif\n' kernel/sys.c
-            fi
-
-            if grep -q "ksu_handle_setresuid" "kernel/sys.c"; then
-                echo "[+] kernel/sys.c Patched!"
-                echo "[+] Count: $(grep -c "ksu_handle_setresuid" "kernel/sys.c")"
-            else
-                echo "[-] kernel/sys.c patch failed for unknown reasons, please provide feedback in time."
-            fi
-        else
-            echo "[-] KernelSU have no ksu_handle_setresuid, Skipped."
-        fi
-
-        echo "======================================"
-        ;;
-    esac
-
-done
