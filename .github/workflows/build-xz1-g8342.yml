@@ -385,7 +385,27 @@ jobs:
           CONFIG_FILE="out/.config"
           test -s "$CONFIG_FILE"
 
-          grep -q '^CONFIG_KSU=y
+          if ! grep -Fxq "CONFIG_KSU=y" "$CONFIG_FILE"; then
+            echo "::error::SukiSU (CONFIG_KSU) is missing from the final kernel config."
+            exit 1
+          fi
+
+          if grep -Eq '^CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)=y$' "$CONFIG_FILE"; then
+            echo "::error::KernelSU-Next-only hook selection leaked into the SukiSU config."
+            grep -E '^CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)=' "$CONFIG_FILE" || true
+            exit 1
+          fi
+
+          if [[ "$SUSFS_ENABLE" == "true" ]]; then
+            if ! grep -Fxq "CONFIG_KSU_SUSFS=y" "$CONFIG_FILE"; then
+              echo "::error::SUSFS was requested but CONFIG_KSU_SUSFS is not enabled in the final config."
+              exit 1
+            fi
+          fi
+
+          echo "[+] Verified final KSU/SUSFS config:"
+          grep -E '^(CONFIG_KSU=|CONFIG_KSU_SUSFS|# CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK))' "$CONFIG_FILE" || true
+
       - name: Build XZ1 Image.gz-dtb required by BoardConfig
         shell: bash
         working-directory: device_kernel
