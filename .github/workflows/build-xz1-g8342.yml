@@ -290,7 +290,7 @@ jobs:
               raise SystemExit("::error::Old SukiSU sulog copy implementation remains.")
           PYFIX
 
-      - name: Remove KernelSU-Next hook config for SukiSU
+      - name: Disable unsupported Kprobe instrumentation for SukiSU on Linux 4.19
         if: env.KERNELSU_AUTO_FORK == 'sukisu'
         shell: bash
         working-directory: device_kernel
@@ -298,8 +298,13 @@ jobs:
           set -euo pipefail
           CONFIG_FILE="arch/arm64/configs/sony/yoshino.config"
           if [[ -f "$CONFIG_FILE" ]]; then
+            # SukiSU SUSFS uses inline hooks here; it does not need the legacy
+            # KSU kprobe/syscall-table hooks. Match the known-booting no-KSU
+            # XZ1 baseline by disabling optional kprobe instrumentation.
             sed -i -E '/^CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)=y$/d' "$CONFIG_FILE"
-            grep -n 'KSU' "$CONFIG_FILE" || true
+            sed -i -E '/^CONFIG_(KPROBES|KRETPROBES|KPROBE_EVENTS)=y$/d' "$CONFIG_FILE"
+            echo "Remaining Kprobe/KSU hook config in yoshino.config:"
+            grep -nE 'KPROBE|KSU_.*HOOK' "$CONFIG_FILE" || true
           fi
 
       # Linux 4.19 does not provide include/linux/static_call.h.
@@ -453,8 +458,280 @@ jobs:
           CONFIG_FILE="out/.config"
           test -s "$CONFIG_FILE"
           grep -Fxq "CONFIG_KSU=y" "$CONFIG_FILE"
-          if grep -Eq '^CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)=y$' "$CONFIG_FILE"; then
+          if grep -Eq '^CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)=y            grep -Fxq "CONFIG_KSU_SUSFS=y" "$CONFIG_FILE"
+          fi
+          echo "[+] Final SukiSU/SUSFS Kconfig checks passed."
+
+      - name: Build XZ1 Image.gz-dtb required by BoardConfig
+        shell: bash
+        working-directory: device_kernel
+        run: |
+          set -euo pipefail
+
+          IMAGE_DIR="out/arch/${KERNEL_ARCH}/boot"
+          test -s "$IMAGE_DIR/Image.gz"
+
+          # Reuse the exact Clang/GCC environment used by the successful kernel build.
+          export PATH="$GITHUB_WORKSPACE/clang-custom/bin:$PATH"
+          for tool_arg in "${GCC_64:-}" "${GCC_32:-}"; do
+            if [[ -n "$tool_arg" ]]; then
+              export "$tool_arg"
+            fi
+          done
+
+          read -r -a CUSTOM_ARGS <<< "${CUSTOM_CMDS:-}"
+          read -r -a EXTRA_ARGS <<< "${EXTRA_CMDS:-}"
+
+          echo "[+] Building the device-tree-appended kernel required by Yoshino BoardConfig..."
+          make -j"$(nproc --all)" CC="ccache clang" \
+            "${CUSTOM_ARGS[@]}" "${EXTRA_ARGS[@]}" \
+            O=out ARCH="$KERNEL_ARCH" Image.gz-dtb
+
+          test -s "$IMAGE_DIR/Image.gz-dtb"
+
+          # Verify that the output is exactly Image.gz followed by a valid FDT blob.
+          python3 - "$IMAGE_DIR/Image.gz" "$IMAGE_DIR/Image.gz-dtb" <<'PY'
+          from pathlib import Path
+          import sys
+
+          image_gz = Path(sys.argv[1]).read_bytes()
+          image_gz_dtb = Path(sys.argv[2]).read_bytes()
+
+          if not image_gz_dtb.startswith(image_gz):
+              raise SystemExit("ERROR: Image.gz-dtb does not begin with the built Image.gz.")
+
+          appended = image_gz_dtb[len(image_gz):]
+          if len(appended) < 40 or appended[:4] != bytes.fromhex("d00dfeed"):
+              raise SystemExit("ERROR: No valid appended FDT header after Image.gz.")
+
+          fdt_size = int.from_bytes(appended[4:8], "big")
+          if fdt_size < 40 or fdt_size > len(appended):
+              raise SystemExit("ERROR: Appended FDT totalsize is invalid.")
+
+          print(f"[+] Image.gz-dtb verified: {len(appended)} appended DTB bytes; first FDT size={fdt_size}.")
+          PY
+
+      - name: Repack matching boot image
+        uses: ./.github/workflows/pack-process
+
+      - name: Rename and verify output boot.img
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${PACK_NAME:-}"
+          if [[ "${PACK_NAME}" == *.img ]]; then
+            test -s "${PACK_NAME}"
+            cp -- "${PACK_NAME}" boot.img
+          elif [[ "${PACK_NAME}" == *.zip ]]; then
+            # When the packer also includes DTBO, it creates boot.img separately
+            # and places boot.img + dtbo.img inside the ZIP. Keep the standalone image.
+            test -s "$GITHUB_WORKSPACE/boot.img"
+          else
+            echo "::error::Unexpected pack output: ${PACK_NAME}"
+            exit 1
+          fi
+          rm -rf /tmp/xz1-boot-verify
+          mkdir -p /tmp/xz1-boot-verify
+          python3 mkboottools/unpack_bootimg.py --boot_img=boot.img --out=/tmp/xz1-boot-verify
+          test -s /tmp/xz1-boot-verify/kernel
+          EXPECTED_KERNEL="device_kernel/out/arch/${KERNEL_ARCH}/boot/Image.gz-dtb"
+          test -s "$EXPECTED_KERNEL"
+          cmp "$EXPECTED_KERNEL" /tmp/xz1-boot-verify/kernel
+          echo '[+] Verified boot.img contains the exact Image.gz-dtb kernel.'
+          echo 'PACK_NAME=boot.img' >> "$GITHUB_ENV"
+
+      - name: Upload boot.img artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xz1-g8342-boot-img
+          path: boot.img
+          if-no-files-found: error
+          retention-days: 7
+ "$CONFIG_FILE"; then
             echo "::error::KernelSU-Next hook config must not be enabled with SukiSU Nova."
+            exit 1
+          fi
+          if grep -Eq '^CONFIG_(KPROBES|KRETPROBES|KPROBE_EVENTS)=y            grep -Fxq "CONFIG_KSU_SUSFS=y" "$CONFIG_FILE"
+          fi
+          echo "[+] Final SukiSU/SUSFS Kconfig checks passed."
+
+      - name: Build XZ1 Image.gz-dtb required by BoardConfig
+        shell: bash
+        working-directory: device_kernel
+        run: |
+          set -euo pipefail
+
+          IMAGE_DIR="out/arch/${KERNEL_ARCH}/boot"
+          test -s "$IMAGE_DIR/Image.gz"
+
+          # Reuse the exact Clang/GCC environment used by the successful kernel build.
+          export PATH="$GITHUB_WORKSPACE/clang-custom/bin:$PATH"
+          for tool_arg in "${GCC_64:-}" "${GCC_32:-}"; do
+            if [[ -n "$tool_arg" ]]; then
+              export "$tool_arg"
+            fi
+          done
+
+          read -r -a CUSTOM_ARGS <<< "${CUSTOM_CMDS:-}"
+          read -r -a EXTRA_ARGS <<< "${EXTRA_CMDS:-}"
+
+          echo "[+] Building the device-tree-appended kernel required by Yoshino BoardConfig..."
+          make -j"$(nproc --all)" CC="ccache clang" \
+            "${CUSTOM_ARGS[@]}" "${EXTRA_ARGS[@]}" \
+            O=out ARCH="$KERNEL_ARCH" Image.gz-dtb
+
+          test -s "$IMAGE_DIR/Image.gz-dtb"
+
+          # Verify that the output is exactly Image.gz followed by a valid FDT blob.
+          python3 - "$IMAGE_DIR/Image.gz" "$IMAGE_DIR/Image.gz-dtb" <<'PY'
+          from pathlib import Path
+          import sys
+
+          image_gz = Path(sys.argv[1]).read_bytes()
+          image_gz_dtb = Path(sys.argv[2]).read_bytes()
+
+          if not image_gz_dtb.startswith(image_gz):
+              raise SystemExit("ERROR: Image.gz-dtb does not begin with the built Image.gz.")
+
+          appended = image_gz_dtb[len(image_gz):]
+          if len(appended) < 40 or appended[:4] != bytes.fromhex("d00dfeed"):
+              raise SystemExit("ERROR: No valid appended FDT header after Image.gz.")
+
+          fdt_size = int.from_bytes(appended[4:8], "big")
+          if fdt_size < 40 or fdt_size > len(appended):
+              raise SystemExit("ERROR: Appended FDT totalsize is invalid.")
+
+          print(f"[+] Image.gz-dtb verified: {len(appended)} appended DTB bytes; first FDT size={fdt_size}.")
+          PY
+
+      - name: Repack matching boot image
+        uses: ./.github/workflows/pack-process
+
+      - name: Rename and verify output boot.img
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${PACK_NAME:-}"
+          if [[ "${PACK_NAME}" == *.img ]]; then
+            test -s "${PACK_NAME}"
+            cp -- "${PACK_NAME}" boot.img
+          elif [[ "${PACK_NAME}" == *.zip ]]; then
+            # When the packer also includes DTBO, it creates boot.img separately
+            # and places boot.img + dtbo.img inside the ZIP. Keep the standalone image.
+            test -s "$GITHUB_WORKSPACE/boot.img"
+          else
+            echo "::error::Unexpected pack output: ${PACK_NAME}"
+            exit 1
+          fi
+          rm -rf /tmp/xz1-boot-verify
+          mkdir -p /tmp/xz1-boot-verify
+          python3 mkboottools/unpack_bootimg.py --boot_img=boot.img --out=/tmp/xz1-boot-verify
+          test -s /tmp/xz1-boot-verify/kernel
+          EXPECTED_KERNEL="device_kernel/out/arch/${KERNEL_ARCH}/boot/Image.gz-dtb"
+          test -s "$EXPECTED_KERNEL"
+          cmp "$EXPECTED_KERNEL" /tmp/xz1-boot-verify/kernel
+          echo '[+] Verified boot.img contains the exact Image.gz-dtb kernel.'
+          echo 'PACK_NAME=boot.img' >> "$GITHUB_ENV"
+
+      - name: Upload boot.img artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xz1-g8342-boot-img
+          path: boot.img
+          if-no-files-found: error
+          retention-days: 7
+ "$CONFIG_FILE"; then
+            echo "::error::Kprobe instrumentation must be disabled for this SukiSU Linux 4.19 test build."
+            grep -E '^CONFIG_(KPROBES|KRETPROBES|KPROBE_EVENTS)=y            grep -Fxq "CONFIG_KSU_SUSFS=y" "$CONFIG_FILE"
+          fi
+          echo "[+] Final SukiSU/SUSFS Kconfig checks passed."
+
+      - name: Build XZ1 Image.gz-dtb required by BoardConfig
+        shell: bash
+        working-directory: device_kernel
+        run: |
+          set -euo pipefail
+
+          IMAGE_DIR="out/arch/${KERNEL_ARCH}/boot"
+          test -s "$IMAGE_DIR/Image.gz"
+
+          # Reuse the exact Clang/GCC environment used by the successful kernel build.
+          export PATH="$GITHUB_WORKSPACE/clang-custom/bin:$PATH"
+          for tool_arg in "${GCC_64:-}" "${GCC_32:-}"; do
+            if [[ -n "$tool_arg" ]]; then
+              export "$tool_arg"
+            fi
+          done
+
+          read -r -a CUSTOM_ARGS <<< "${CUSTOM_CMDS:-}"
+          read -r -a EXTRA_ARGS <<< "${EXTRA_CMDS:-}"
+
+          echo "[+] Building the device-tree-appended kernel required by Yoshino BoardConfig..."
+          make -j"$(nproc --all)" CC="ccache clang" \
+            "${CUSTOM_ARGS[@]}" "${EXTRA_ARGS[@]}" \
+            O=out ARCH="$KERNEL_ARCH" Image.gz-dtb
+
+          test -s "$IMAGE_DIR/Image.gz-dtb"
+
+          # Verify that the output is exactly Image.gz followed by a valid FDT blob.
+          python3 - "$IMAGE_DIR/Image.gz" "$IMAGE_DIR/Image.gz-dtb" <<'PY'
+          from pathlib import Path
+          import sys
+
+          image_gz = Path(sys.argv[1]).read_bytes()
+          image_gz_dtb = Path(sys.argv[2]).read_bytes()
+
+          if not image_gz_dtb.startswith(image_gz):
+              raise SystemExit("ERROR: Image.gz-dtb does not begin with the built Image.gz.")
+
+          appended = image_gz_dtb[len(image_gz):]
+          if len(appended) < 40 or appended[:4] != bytes.fromhex("d00dfeed"):
+              raise SystemExit("ERROR: No valid appended FDT header after Image.gz.")
+
+          fdt_size = int.from_bytes(appended[4:8], "big")
+          if fdt_size < 40 or fdt_size > len(appended):
+              raise SystemExit("ERROR: Appended FDT totalsize is invalid.")
+
+          print(f"[+] Image.gz-dtb verified: {len(appended)} appended DTB bytes; first FDT size={fdt_size}.")
+          PY
+
+      - name: Repack matching boot image
+        uses: ./.github/workflows/pack-process
+
+      - name: Rename and verify output boot.img
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${PACK_NAME:-}"
+          if [[ "${PACK_NAME}" == *.img ]]; then
+            test -s "${PACK_NAME}"
+            cp -- "${PACK_NAME}" boot.img
+          elif [[ "${PACK_NAME}" == *.zip ]]; then
+            # When the packer also includes DTBO, it creates boot.img separately
+            # and places boot.img + dtbo.img inside the ZIP. Keep the standalone image.
+            test -s "$GITHUB_WORKSPACE/boot.img"
+          else
+            echo "::error::Unexpected pack output: ${PACK_NAME}"
+            exit 1
+          fi
+          rm -rf /tmp/xz1-boot-verify
+          mkdir -p /tmp/xz1-boot-verify
+          python3 mkboottools/unpack_bootimg.py --boot_img=boot.img --out=/tmp/xz1-boot-verify
+          test -s /tmp/xz1-boot-verify/kernel
+          EXPECTED_KERNEL="device_kernel/out/arch/${KERNEL_ARCH}/boot/Image.gz-dtb"
+          test -s "$EXPECTED_KERNEL"
+          cmp "$EXPECTED_KERNEL" /tmp/xz1-boot-verify/kernel
+          echo '[+] Verified boot.img contains the exact Image.gz-dtb kernel.'
+          echo 'PACK_NAME=boot.img' >> "$GITHUB_ENV"
+
+      - name: Upload boot.img artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xz1-g8342-boot-img
+          path: boot.img
+          if-no-files-found: error
+          retention-days: 7
+ "$CONFIG_FILE" || true
             exit 1
           fi
           if [[ "$SUSFS_ENABLE" == "true" ]]; then
