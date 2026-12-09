@@ -222,7 +222,10 @@ jobs:
       # SukiSU builtin has a SUSFS-only bug: strncpy() returns a pointer,
       # but the result was used as a byte count for the event buffer.
       # Apply the upstream strscpy() fix; Linux 4.19 provides strscpy().
-      - name: Fix SukiSU SUSFS sulog strncpy length bug
+      # SukiSU builtin's SUSFS sulog code assigned strncpy()'s pointer return
+      # to a length variable. Avoid strscpy here: SukiSU maps it to a void
+      # compatibility helper on Linux < 5.2 (including this 4.19 kernel).
+      - name: Fix SukiSU SUSFS sulog filename length bug
         if: env.SUSFS_ENABLE == 'true'
         shell: bash
         working-directory: device_kernel
@@ -242,37 +245,49 @@ jobs:
           end = source.find(marker, begin)
           if begin < 0 or end < 0:
               raise SystemExit("::error::SukiSU sulog function boundaries not found.")
-          function = source[begin:end]
 
-          if "ret = strscpy(dst, filename, dst_len);" in function and "ssize_t ret;" in function:
-              print("[+] SukiSU sulog strscpy fix already present.")
+          function = source[begin:end]
+          if "copied_len = strnlen(filename, dst_len - 1);" in function:
+              print("[+] SukiSU sulog filename-length fix already present.")
           else:
-              if "    long ret;" not in function or "ret = strncpy(dst, filename, dst_len);" not in function:
+              if "ret = strncpy(dst, filename, dst_len);" not in function:
                   raise SystemExit("::error::Unexpected SukiSU sulog source; refusing unsafe patch.")
-              function = function.replace("    long ret;", "    ssize_t ret;", 1)
-              function = function.replace("ret = strncpy(dst, filename, dst_len);", "ret = strscpy(dst, filename, dst_len);", 1)
-              tail_start = function.find("    if (ret <= 0)")
-              tail_end_marker = "    return ret + 1;"
-              tail_end = function.find(tail_end_marker, tail_start)
-              if tail_start < 0 or tail_end < 0 or "if (ret >= dst_len)" not in function[tail_start:tail_end]:
-                  raise SystemExit("::error::Could not safely locate old SukiSU sulog length checks.")
-              tail_end += len(tail_end_marker)
-              new_tail = """    if (ret == -E2BIG)
-                  return dst_len; /* truncated; strscpy() already NUL-terminated dst */
-              if (ret <= 0)
+
+              replacement = """static __u32 ksu_sulog_copy_filename_kernel(const char *filename, char *dst, __u32 dst_len)
+          {
+              size_t copied_len;
+
+              if (!dst_len)
+                  return 0;
+
+              if (!filename)
                   return ksu_sulog_copy_empty_string(dst);
 
-              return ret + 1;"""
-              function = function[:tail_start] + new_tail + function[tail_end:]
-              path.write_text(source[:begin] + function + source[end:])
-              print("[+] Applied upstream SukiSU sulog strscpy fix.")
+              copied_len = strnlen(filename, dst_len - 1);
+              memcpy(dst, filename, copied_len);
+              dst[copied_len] = '\\0';
+
+              return copied_len + 1;
+          }
+
+          """
+              path.write_text(source[:begin] + replacement + source[end:])
+              print("[+] Applied SukiSU SUSFS sulog bounded-copy fix.")
 
           verify = path.read_text()
           begin = verify.find("static __u32 ksu_sulog_copy_filename_kernel(")
           end = verify.find(marker, begin)
           function = verify[begin:end]
-          if "ssize_t ret;" not in function or "ret = strscpy(dst, filename, dst_len);" not in function or "ret = strncpy(dst, filename, dst_len);" in function:
-              raise SystemExit("::error::SukiSU sulog fix verification failed.")
+          required = (
+              "copied_len = strnlen(filename, dst_len - 1);",
+              "memcpy(dst, filename, copied_len);",
+              "dst[copied_len] = '\\0';",
+              "return copied_len + 1;",
+          )
+          if begin < 0 or end < 0 or any(token not in function for token in required):
+              raise SystemExit("::error::SukiSU sulog filename-length fix verification failed.")
+          if "ret = strncpy(dst, filename, dst_len);" in function or "ret = strscpy(" in function:
+              raise SystemExit("::error::Old SukiSU sulog copy implementation remains.")
           PYFIX
 
       - name: Remove KernelSU-Next hook config for SukiSU
