@@ -217,8 +217,9 @@ runs:
               p = Path(name)
               if p.exists():
                   content = p.read_text(errors="replace")
-                  if content.count("@@ ") != hunk_count:
-                      raise SystemExit(f"[!] Unexpected reject content in {name}; refusing to suppress it.")
+                  headers = [line for line in content.splitlines() if line.startswith("@@ ")]
+                  if len(headers) != hunk_count:
+                      raise SystemExit(f"[!] Unexpected reject content in {name}: expected {hunk_count} hunks, found {len(headers)}; headers={headers!r}. Refusing to suppress it.")
                   p.unlink()
                   print(f"[+] Resolved expected fs_context/mmap API mismatch: {name}")
 
