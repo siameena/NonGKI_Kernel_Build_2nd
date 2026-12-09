@@ -243,6 +243,44 @@ jobs:
 
           grep -n -B2 -A3 'static_call.h' "$HEADER"
 
+      - name: Disable unsupported KPM code on Linux 4.19
+        shell: bash
+        working-directory: device_kernel
+        run: |
+          set -euo pipefail
+
+          FILE="drivers/kernelsu/kernel_compat.h"
+          test -f "$FILE"
+
+          python3 - "$FILE" <<'PY'
+          from pathlib import Path
+          import sys
+
+          path = Path(sys.argv[1])
+          text = path.read_text()
+
+          old = """#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0)
+          #define KSU_CAN_USE_KPM
+          #endif"""
+
+          new = """#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+          #define KSU_CAN_USE_KPM
+          #endif"""
+
+          if new in text:
+              print("[+] KPM compatibility fix already applied.")
+          elif old in text:
+              text = text.replace(old, new, 1)
+              path.write_text(text)
+              print("[+] KPM disabled for Linux kernels below 5.10.")
+          else:
+              raise SystemExit(
+                  "ERROR: Cannot find expected KSU_CAN_USE_KPM condition."
+              )
+          PY
+
+          grep -n -B2 -A3 'KSU_CAN_USE_KPM' "$FILE"
+
       - name: Apply SUSFS kernel patch
         uses: ./.github/workflows/patch-susfs
 
