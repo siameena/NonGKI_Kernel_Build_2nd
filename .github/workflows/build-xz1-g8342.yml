@@ -35,7 +35,7 @@ permissions:
 
 jobs:
   build-kernel:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[autobuild-xz1-nosusfs]') || contains(github.event.head_commit.message, '[autobuild-xz1-susfs]')
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     name: XZ1 G8342 / MSM8998 / Linux 4.19.325
     runs-on: ubuntu-22.04
     timeout-minutes: 360
@@ -84,7 +84,7 @@ jobs:
 
       # SUSFS 4.19 patch from this NonGKI_Kernel_Build_2nd fork.
       # Its susfs_patch_to_4.19.patch currently defines SUSFS v2.4.0.
-      SUSFS_ENABLE: ${{ inputs.enable_susfs || (contains(github.event.head_commit.message, '[autobuild-xz1-susfs]') && 'true') || 'false' }}
+      SUSFS_ENABLE: 'true'
       SUSFS_FIXED: 'false'
       PATCHES_SOURCE: ''
       PATCHES_BRANCH: ''
