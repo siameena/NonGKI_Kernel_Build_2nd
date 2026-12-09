@@ -334,11 +334,17 @@ extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void 
         ;;
     ## kernel/sys.c
     kernel/sys.c)
-        if grep -rq --include="*.c" --include="*.h" "ksu_handle_setresuid_cred" "drivers/kernelsu/" >/dev/null 2>&1; then
+        if [[ "${KERNELSU_AUTO_FORK:-}" == "sukisu" && "${SUSFS_ENABLE:-}" != "true" ]]; then
+            # SukiSU Nova builtin without SUSFS handles setuid through its LSM task_fix_setuid hook.
+            # The manual ksu_handle_setresuid entrypoint is only defined by its SUSFS path.
+            echo "[-] SukiSU Nova without SUSFS: skipping ksu_handle_setresuid syscall hook."
+
+        elif grep -rq --include="*.c" --include="*.h" "ksu_handle_setresuid_cred" "drivers/kernelsu/" >/dev/null 2>&1; then
             echo "[-] KernelSU needn't ksu_handle_setresuid, Skipped."
 
-        elif grep -q 'KSU_PACKAGE_NAME ?= com.sukisu.nova' "drivers/kernelsu/Makefile" >/dev/null 2>&1 \
-             && ! grep -q '^CONFIG_KSU_SUSFS=y
+        elif grep -rq --include="*.c" --include="*.h" "ksu_handle_setresuid" "drivers/kernelsu/" >/dev/null 2>&1; then
+
+            if grep -q "__sys_setresuid" "kernel/sys.c" >/dev/null 2>&1; then
                 sed -i '/long __sys_setresuid(uid_t ruid, uid_t euid, uid_t suid)/i\#ifdef CONFIG_KSU\nextern int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid);\n#endif\n' kernel/sys.c
                 if grep -q "ruid_new" "kernel/sys.c"; then
                     sed -i '/bool ruid_new, euid_new, suid_new;/a\#ifdef CONFIG_KSU\n\t(void)ksu_handle_setresuid(ruid, euid, suid);\n#endif\n' kernel/sys.c
