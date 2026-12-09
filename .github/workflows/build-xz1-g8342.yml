@@ -219,16 +219,19 @@ jobs:
       - name: Clone kernel and set up SukiSU Nova
         uses: ./.github/workflows/build-ready
 
-      # lineage-24.0_ksu enables CONFIG_KSU_KPROBES_HOOK=y in sony/yoshino.config;
-      # strip it so merging config fragments does not conflict with SUSFS inline hooks.
-      - name: Remove KSU kprobe hook from yoshino.config
+      # The kernel branch carries KernelSU-Next hook selections, but this
+      # workflow replaces it with SukiSU Nova. Remove both KSU-Next-only
+      # choice symbols before Kconfig merges the Sony fragments.
+      - name: Remove KernelSU-Next hook config for SukiSU
+        if: env.KERNELSU_AUTO_FORK == 'sukisu'
         shell: bash
         working-directory: device_kernel
         run: |
           set -euo pipefail
-          if [[ -f arch/arm64/configs/sony/yoshino.config ]]; then
-            sed -i '/CONFIG_KSU_KPROBES_HOOK=y/d' arch/arm64/configs/sony/yoshino.config
-            grep -n 'KSU' arch/arm64/configs/sony/yoshino.config || true
+          CONFIG_FILE="arch/arm64/configs/sony/yoshino.config"
+          if [[ -f "$CONFIG_FILE" ]]; then
+            sed -i -E '/^CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)=y$/d' "$CONFIG_FILE"
+            grep -n 'KSU' "$CONFIG_FILE" || true
           fi
 
       # Linux 4.19 does not provide include/linux/static_call.h.
