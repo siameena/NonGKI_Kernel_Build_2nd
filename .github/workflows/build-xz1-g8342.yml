@@ -53,6 +53,7 @@ jobs:
       # Kernel source: your fork and the LineageOS 24.0 KSU branch
       KERNEL_SOURCE: 'https://github.com/siameena/android_kernel_sony_msm8998.git'
       KERNEL_BRANCH: 'lineage-24.0-rom-20261206'
+      # SUSFS Android17/Yoshino fs_context compatibility is enabled for this branch in patch-susfs/action.yml.
 
       # ARM64 toolchain settings. This mirrors the 4.19 Clang build profile
       # used by the NonGKI builder's existing 4.19 example.
